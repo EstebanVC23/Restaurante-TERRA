@@ -36,7 +36,7 @@ def test_cp4_1_reconciliacion_resiliente_ante_falla_de_servicio_correo(
         capacidad_maxima=4,
         estado_operativo="DISPONIBLE",
     )
-    area = AreaFisica(nombre="Salón Principal", mesas=[mesa])
+    area = AreaFisica(id_area="AREA-01", nombre_area="Salón Principal", mesas=[mesa])
     cliente = Cliente(
         id_cliente="CLI-S04-1",
         nombre_completo="Daniela Torres",
@@ -99,7 +99,7 @@ def test_cp4_2_exceso_de_personas_sin_mesa_adicional_y_cancelacion_admin_sin_str
         capacidad_maxima=2,
         estado_operativo="DISPONIBLE",
     )
-    area = AreaFisica(nombre="Terraza", mesas=[mesa])
+    area = AreaFisica(id_area="AREA-01", nombre_area="Terraza", mesas=[mesa])
     cliente = Cliente(
         id_cliente="CLI-S04-2",
         nombre_completo="Sofía Mendoza",

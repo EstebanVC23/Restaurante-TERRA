@@ -13,13 +13,21 @@ Contrato base:
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import math
+from pathlib import Path
+import sys
 import time
+
+_RAIZ_PROYECTO = Path(__file__).resolve().parent.parent
+for _ruta in (_RAIZ_PROYECTO, _RAIZ_PROYECTO / "src"):
+    if str(_ruta) not in sys.path:
+        sys.path.insert(0, str(_ruta))
 
 from terra.controladores.reserva_controller import ReservaController
 from terra.dominio.cliente import Cliente
 from terra.dominio.enums import EstadoReserva
 from terra.dominio.mesa import AreaFisica, Mesa
 from terra.dominio.politica import PoliticaDeReserva
+from tests.conftest import ServicioCorreoExitoso
 
 
 def _calcular_percentil_95(tiempos: list[float]) -> float:
@@ -29,12 +37,11 @@ def _calcular_percentil_95(tiempos: list[float]) -> float:
     return ordenados[posicion]
 
 
-def test_cp15_carga_con_perfil_operacional_y_percentil_95(
-    fecha_base: datetime,
-    correo_exitoso,
-) -> None:
+def test_cp15_carga_con_perfil_operacional_y_percentil_95() -> None:
     """CP15 — Carga con mezcla real de operaciones (60% disponibilidad, 30% reserva, 10% reconsulta)."""
     # 1. Preparación (salón con 40 mesas disponibles para simular hora pico del restaurante)
+    fecha_base = datetime(2026, 12, 4, 19, 0)
+    correo_exitoso = ServicioCorreoExitoso()
     ahora = fecha_base
     fecha_hora_pico = fecha_base + timedelta(days=5)
     politica = PoliticaDeReserva()
@@ -107,12 +114,11 @@ def test_cp15_carga_con_perfil_operacional_y_percentil_95(
     assert p95_reserva <= 10.0
 
 
-def test_cp15_1_esfuerzo_concurrencia_extrema_sin_sobreventa_y_falla_suave(
-    fecha_base: datetime,
-    correo_exitoso,
-) -> None:
+def test_cp15_1_esfuerzo_concurrencia_extrema_sin_sobreventa_y_falla_suave() -> None:
     """CP15.1 — Esfuerzo: 20 clientes simultáneos sobre la misma mesa sin sobreventa (RNF01, RF02)."""
     # 1. Preparación (una única mesa disputada por 20 clientes en el mismo instante)
+    fecha_base = datetime(2026, 12, 4, 19, 0)
+    correo_exitoso = ServicioCorreoExitoso()
     ahora = fecha_base
     fecha_hora_pico = fecha_base + timedelta(days=5)
     politica = PoliticaDeReserva()
@@ -165,3 +171,9 @@ def test_cp15_1_esfuerzo_concurrencia_extrema_sin_sobreventa_y_falla_suave(
     assert confirmadas == 1
     assert rechazadas == 19
     assert _calcular_percentil_95(tiempos) <= 10.0
+
+
+if __name__ == "__main__":
+    test_cp15_carga_con_perfil_operacional_y_percentil_95()
+    test_cp15_1_esfuerzo_concurrencia_extrema_sin_sobreventa_y_falla_suave()
+    print("S07 CU03: pruebas de carga y esfuerzo ejecutadas exitosamente.")

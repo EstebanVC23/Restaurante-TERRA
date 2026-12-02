@@ -72,3 +72,8 @@ def correo_exitoso() -> ServicioCorreoExitoso:
 @pytest.fixture
 def correo_caido() -> ServicioCorreoCaido:
     return ServicioCorreoCaido()
+
+
+@pytest.fixture
+def correo_lento() -> ServicioCorreoLento:
+    return ServicioCorreoLento()

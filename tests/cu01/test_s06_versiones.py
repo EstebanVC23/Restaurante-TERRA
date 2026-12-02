@@ -135,7 +135,7 @@ def test_cp6_2_escenario_cena_aniversario_correo_caido_y_prohibicion_strike_canc
         capacidad_maxima=6,
         estado_operativo="DISPONIBLE",
     )
-    area = AreaFisica(nombre="Salón Principal", mesas=[mesa_aniversario])
+    area = AreaFisica(id_area="AREA-01", nombre_area="Salón Principal", mesas=[mesa_aniversario])
     claudia = Cliente(
         id_cliente="CLI-602",
         nombre_completo="Claudia Morales",

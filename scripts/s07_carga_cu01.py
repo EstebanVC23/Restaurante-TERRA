@@ -9,7 +9,14 @@ Cubre los dos casos definidos para la Sesión 07 (Parte A):
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import math
+from pathlib import Path
+import sys
 import time
+
+_RAIZ_PROYECTO = Path(__file__).resolve().parent.parent
+for _ruta in (_RAIZ_PROYECTO, _RAIZ_PROYECTO / "src"):
+    if str(_ruta) not in sys.path:
+        sys.path.insert(0, str(_ruta))
 
 from terra.controladores.recepcion_controller import RecepcionController
 from terra.controladores.reserva_controller import ReservaController
@@ -17,6 +24,7 @@ from terra.dominio.cliente import Cliente
 from terra.dominio.enums import EstadoReserva
 from terra.dominio.mesa import AreaFisica, Mesa
 from terra.dominio.politica import PoliticaDeReserva
+from tests.conftest import ServicioCorreoCaido, ServicioCorreoExitoso, ServicioCorreoLento
 
 
 def _calcular_p95(muestras_segundos: list[float]) -> float:
@@ -26,12 +34,11 @@ def _calcular_p95(muestras_segundos: list[float]) -> float:
     return ordenadas[max(0, indice)]
 
 
-def test_cp7_1_carga_hora_pico_y_percentil_95_recepcion(
-    fecha_base: datetime,
-    correo_exitoso,
-) -> None:
+def test_cp7_1_carga_hora_pico_y_percentil_95_recepcion() -> None:
     """CP7.1 (RNF03, RF03, RF04, RF06, RF09, RF10): Mezcla 45/35/10/10 con P95 <= 15 s."""
     # 1. Preparación: 40 reservas activas (mezcla de grupos estándar y grupos >= 6)
+    fecha_base = datetime(2026, 12, 4, 19, 0)
+    correo_exitoso = ServicioCorreoExitoso()
     politica = PoliticaDeReserva()
     hora_reserva = fecha_base + timedelta(hours=2)
 
@@ -44,7 +51,7 @@ def test_cp7_1_carga_hora_pico_y_percentil_95_recepcion(
         )
         for i in range(40)
     ]
-    area = AreaFisica(nombre="Salón Principal", mesas=mesas)
+    area = AreaFisica(id_area="AREA-01", nombre_area="Salón Principal", mesas=mesas)
 
     reserva_ctrl = ReservaController(politica=politica, servicio_correo=correo_exitoso)
     reservas = []
@@ -149,13 +156,12 @@ def test_cp7_1_carga_hora_pico_y_percentil_95_recepcion(
     assert all(len(r.auditorias) >= 2 for r in reservas)
 
 
-def test_cp7_2_esfuerzo_reconciliaciones_simultaneas_con_correo_degradado(
-    fecha_base: datetime,
-    correo_caido,
-    correo_lento,
-) -> None:
+def test_cp7_2_esfuerzo_reconciliaciones_simultaneas_con_correo_degradado() -> None:
     """CP7.2 (RNF03, RNF05, RF06, RF10): 20 reconciliaciones concurrentes con correo caído/lento."""
     # 1. Preparación: 20 reservas vencidas por inasistencia con 1 strike activo cada una
+    fecha_base = datetime(2026, 12, 4, 19, 0)
+    correo_caido = ServicioCorreoCaido()
+    correo_lento = ServicioCorreoLento()
     politica = PoliticaDeReserva()
     hora_reserva = fecha_base + timedelta(hours=2)
     hora_vencimiento = hora_reserva + timedelta(minutes=16)
@@ -223,3 +229,9 @@ def test_cp7_2_esfuerzo_reconciliaciones_simultaneas_con_correo_degradado(
         assert mesa_obj.esta_disponible(hora_reserva, 4) is False
         assert cliente_obj.contar_strikes_activos(hora_reconciliacion) == 0
         assert len(reserva_obj.auditorias) == auditorias_previas + 1
+
+
+if __name__ == "__main__":
+    test_cp7_1_carga_hora_pico_y_percentil_95_recepcion()
+    test_cp7_2_esfuerzo_reconciliaciones_simultaneas_con_correo_degradado()
+    print("S07 CU01: pruebas de carga y esfuerzo ejecutadas exitosamente.")

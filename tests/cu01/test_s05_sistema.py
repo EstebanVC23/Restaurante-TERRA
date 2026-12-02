@@ -36,7 +36,7 @@ def test_cp5_1_flujo_e2e_grupo_grande_inasistencia_reconciliacion_correo_lento_y
         capacidad_maxima=6,
         estado_operativo="DISPONIBLE",
     )
-    area = AreaFisica(nombre="Salón Principal", mesas=[mesa_grande])
+    area = AreaFisica(id_area="AREA-01", nombre_area="Salón Principal", mesas=[mesa_grande])
     cliente = Cliente(
         id_cliente="CLI-501",
         nombre_completo="Martín Gómez",
@@ -130,7 +130,7 @@ def test_cp5_2_operacion_simultanea_dos_reservas_check_in_y_cancelacion_admin(
         capacidad_maxima=4,
         estado_operativo="DISPONIBLE",
     )
-    _area = AreaFisica(nombre="Salón Principal", mesas=[mesa_1, mesa_2])
+    _area = AreaFisica(id_area="AREA-01", nombre_area="Salón Principal", mesas=[mesa_1, mesa_2])
 
     cliente_1 = Cliente(
         id_cliente="CLI-502A",

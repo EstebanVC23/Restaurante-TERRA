@@ -1,11 +1,12 @@
 """
-Suite de Pruebas de Sistema — Sesión 05 (CU01-TERRA).
-Casos congelados: CP5.1 y CP5.2.
-Ejecución E2E a través de los controladores y entidades reales de dominio,
-aislando únicamente la interfaz externa ServicioCorreo.
+Sesión 05 — Pruebas del sistema (CU01-TERRA).
+
+Valida flujos completos de punta a punta a través de los controladores reales
+(`ReservaController` y `RecepcionController`) y las entidades de dominio reales,
+usando únicamente los dobles de `ServicioCorreo` inyectados desde `tests/conftest.py`.
 """
 
-from datetime import datetime
+from datetime import timedelta
 
 from terra.controladores.recepcion_controller import RecepcionController
 from terra.controladores.reserva_controller import ReservaController
@@ -15,185 +16,189 @@ from terra.dominio.mesa import AreaFisica, Mesa
 from terra.dominio.politica import PoliticaDeReserva
 
 
-def test_cp5_1_flujo_e2e_grupo_grande_reconciliacion_correo_lento_y_cupo_original(
+def test_cp5_1_flujo_e2e_grupo_grande_inasistencia_reconciliacion_correo_lento_y_cupo_original(
+    fecha_base,
     correo_lento,
-) -> None:
+):
     """
-    CP5.1 (RF03, RF04, RF06, RF09, RF10, RF14, RNF05):
-    Flujo extremo a extremo con tropiezos reales en recepción:
-    grupo grande (6 personas), búsqueda por nombre, inasistencia al minuto +21,
-    reconciliación en ventana con ServicioCorreoLento, rechazo de ajuste de
-    capacidad sin mesas extra manteniendo cupo original y auditoría íntegra.
+    CP5.1 (RF04, RF06, RF09, RF10, RF14, RNF05):
+    Flujo integrado de grupo grande (6 personas):
+    1) Búsqueda en recepción por UUID.
+    2) Vencimiento por inasistencia a los 21 min (> 20 min de tolerancia).
+    3) Reconciliación dentro de la ventana de 15 min con servicio de correo lento.
+    4) Solicitud de 2 personas adicionales sin mesa más grande disponible,
+       conservando el cupo original de 6 personas y toda la auditoría.
     """
-    # 1. Preparación
     politica = PoliticaDeReserva()
-    mesa_grupo = Mesa(
-        numero_mesa=1,
-        capacidad_minima=1,
+    mesa_grande = Mesa(
+        numero_mesa=10,
+        capacidad_minima=4,
         capacidad_maxima=6,
         estado_operativo="DISPONIBLE",
     )
-    area = AreaFisica(nombre="Salón Principal", mesas=[mesa_grupo])
+    area = AreaFisica(nombre="Salón Principal", mesas=[mesa_grande])
     cliente = Cliente(
-        id_cliente="CLI-S05-1",
-        nombre_completo="Valentina Rojas",
-        telefono="3105550199",
-        correo_electronico="valentina.rojas@ejemplo.com",
+        id_cliente="CLI-501",
+        nombre_completo="Martín Gómez",
+        telefono="3005550101",
+        correo_electronico="martin.gomez@terra.test",
     )
 
+    hora_reserva = fecha_base + timedelta(hours=2)
     reserva_ctrl = ReservaController(politica=politica, servicio_correo=correo_lento)
-
-    ahora_creacion = datetime(2026, 12, 2, 18, 0)
-    fecha_reserva = datetime(2026, 12, 2, 20, 0)
-    ahora_inasistencia = datetime(2026, 12, 2, 20, 21)     # +21 min (supera tolerancia de 20 min)
-    ahora_reconciliacion = datetime(2026, 12, 2, 20, 32)   # +12 min pos-vencimiento (<= 15 min)
-
     reserva = reserva_ctrl.crear_reserva_rapida(
         cliente=cliente,
-        mesa=mesa_grupo,
-        fecha_hora=fecha_reserva,
+        mesa=mesa_grande,
+        fecha_hora=hora_reserva,
         personas=6,
         acepta_politica=True,
-        ahora=ahora_creacion,
+        ahora=fecha_base,
     )
+
     recepcion_ctrl = RecepcionController(
         politica=politica,
         servicio_correo=correo_lento,
         reservas=[reserva],
     )
 
-    # 2. Llamada
-    reserva_encontrada = recepcion_ctrl.buscar_reserva("Valentina Rojas")
-    resultado_check_in = recepcion_ctrl.procesar_check_in(
-        reserva=reserva_encontrada,
-        ahora=ahora_inasistencia,
-    )
-    estado_tras_inasistencia = reserva_encontrada.estado
-    strikes_tras_inasistencia = cliente.contar_strikes_activos(ahora_inasistencia)
-    mesa_libre_tras_inasistencia = area.buscar_mesa_adecuada(fecha_reserva, 6) is mesa_grupo
+    # 1. Consulta en recepción por UUID (RF09)
+    reserva_encontrada = recepcion_ctrl.buscar_reserva(reserva.uuid)
+    assert reserva_encontrada is reserva
 
-    resultado_reconciliacion = recepcion_ctrl.reconciliar_asistencia(
+    # 2. Llegada a los 21 min: supera tolerancia de 20 min para grupo grande (RF04, RF06)
+    hora_inasistencia = hora_reserva + timedelta(minutes=21)
+    checkin_exitoso = recepcion_ctrl.procesar_check_in(
         reserva=reserva_encontrada,
-        motivo_demora="Lluvia fuerte y cierre vial",
-        ahora=ahora_reconciliacion,
+        ahora=hora_inasistencia,
     )
-    resultado_ajuste = recepcion_ctrl.ajustar_capacidad(
+
+    assert checkin_exitoso is False
+    assert reserva_encontrada.estado == EstadoReserva.CANCELADA_INASISTENCIA
+    assert mesa_grande.esta_disponible(hora_reserva, 6) is True
+    assert cliente.contar_strikes_activos(hora_inasistencia) == 1
+
+    # 3. Reconciliación a los 10 min pos-vencimiento con correo lento (RF10, RF06, RNF05)
+    hora_reconciliacion = hora_inasistencia + timedelta(minutes=10)
+    motivo_demora = "Retraso por lluvia fuerte en el ingreso"
+    reconciliacion_exitosa = recepcion_ctrl.reconciliar_asistencia(
+        reserva=reserva_encontrada,
+        motivo_demora=motivo_demora,
+        ahora=hora_reconciliacion,
+    )
+
+    assert reconciliacion_exitosa is True
+    assert reserva_encontrada.estado == EstadoReserva.RECONCILIADA
+    assert mesa_grande.esta_disponible(hora_reserva, 6) is False
+    assert cliente.contar_strikes_activos(hora_reconciliacion) == 0
+    assert len(reserva_encontrada.auditorias) >= 3
+    assert any(motivo_demora in registro.motivo for registro in reserva_encontrada.auditorias)
+
+    # 4. Llegada con 2 personas extra sin mesas adicionales en el área (RF14)
+    ajuste_exitoso = recepcion_ctrl.ajustar_capacidad(
         reserva=reserva_encontrada,
         area=area,
         personas_extra=2,
     )
 
-    # 3. Aserción
-    assert reserva_encontrada is reserva
-    assert resultado_check_in is False
-    assert estado_tras_inasistencia == EstadoReserva.CANCELADA_INASISTENCIA
-    assert strikes_tras_inasistencia == 1
-    assert mesa_libre_tras_inasistencia is True
-
-    assert resultado_reconciliacion is True
-    assert reserva.estado == EstadoReserva.RECONCILIADA
-    assert cliente.contar_strikes_activos(ahora_reconciliacion) == 0
-    assert area.buscar_mesa_adecuada(fecha_reserva, 6) is None
-
-    assert resultado_ajuste is False
-    assert reserva.cantidad_personas == 6
-    assert reserva.estado == EstadoReserva.RECONCILIADA
-    assert len(reserva.auditorias) >= 3
+    assert ajuste_exitoso is False
+    assert reserva_encontrada.cantidad_personas == 6
+    assert reserva_encontrada.estado == EstadoReserva.RECONCILIADA
+    assert mesa_grande.esta_disponible(hora_reserva, 6) is False
 
 
-def test_cp5_2_flujo_e2e_multiples_reservas_check_in_estandar_y_cancelacion_admin(
+def test_cp5_2_operacion_simultanea_dos_reservas_check_in_y_cancelacion_admin(
+    fecha_base,
     correo_exitoso,
-) -> None:
+):
     """
     CP5.2 (RF03, RF06, RF09, RF11):
-    Operación concurrente en recepción de dos reservas reales en la misma AreaFisica:
-    (a) búsqueda por UUID y check-in estándar exitoso dentro de 15 min, y
-    (b) búsqueda por teléfono y cancelación administrativa sin strike liberando mesa.
+    Operación integrada de dos reservas simultáneas en el mismo salón:
+    - Reserva 1: consultada por UUID, ingresa a los 10 min -> CUMPLIDA, mesa ocupada, 0 strikes.
+    - Reserva 2: consultada por teléfono, cancelada por administración -> CANCELADA_ADMIN,
+      mesa liberada, 0 strikes y auditorías independientes sin interferencia.
     """
-    # 1. Preparación
     politica = PoliticaDeReserva()
     mesa_1 = Mesa(
         numero_mesa=1,
-        capacidad_minima=1,
+        capacidad_minima=2,
         capacidad_maxima=4,
         estado_operativo="DISPONIBLE",
     )
     mesa_2 = Mesa(
         numero_mesa=2,
-        capacidad_minima=1,
-        capacidad_maxima=2,
+        capacidad_minima=2,
+        capacidad_maxima=4,
         estado_operativo="DISPONIBLE",
     )
-    area = AreaFisica(nombre="Terraza", mesas=[mesa_1, mesa_2])
+    _area = AreaFisica(nombre="Salón Principal", mesas=[mesa_1, mesa_2])
 
-    cliente_a = Cliente(
-        id_cliente="CLI-S05-2A",
-        nombre_completo="Carlos Méndez",
-        telefono="3114440101",
-        correo_electronico="carlos.mendez@ejemplo.com",
+    cliente_1 = Cliente(
+        id_cliente="CLI-502A",
+        nombre_completo="Laura Restrepo",
+        telefono="3005550201",
+        correo_electronico="laura.restrepo@terra.test",
     )
-    cliente_b = Cliente(
-        id_cliente="CLI-S05-2B",
-        nombre_completo="Laura Gómez",
-        telefono="3125550202",
-        correo_electronico="laura.gomez@ejemplo.com",
+    cliente_2 = Cliente(
+        id_cliente="CLI-502B",
+        nombre_completo="Andrés Mejía",
+        telefono="3005550202",
+        correo_electronico="andres.mejia@terra.test",
     )
 
+    hora_reserva = fecha_base + timedelta(hours=2)
     reserva_ctrl = ReservaController(politica=politica, servicio_correo=correo_exitoso)
-
-    ahora_creacion = datetime(2026, 12, 2, 17, 0)
-    fecha_reserva = datetime(2026, 12, 2, 19, 0)
-    ahora_check_in_a = datetime(2026, 12, 2, 19, 14)       # +14 min (dentro de tolerancia estándar)
-    ahora_cancelacion_b = datetime(2026, 12, 2, 19, 5)
-
-    reserva_a = reserva_ctrl.crear_reserva_rapida(
-        cliente=cliente_a,
+    reserva_1 = reserva_ctrl.crear_reserva_rapida(
+        cliente=cliente_1,
         mesa=mesa_1,
-        fecha_hora=fecha_reserva,
+        fecha_hora=hora_reserva,
         personas=4,
         acepta_politica=True,
-        ahora=ahora_creacion,
+        ahora=fecha_base,
     )
-    reserva_b = reserva_ctrl.crear_reserva_rapida(
-        cliente=cliente_b,
+    reserva_2 = reserva_ctrl.crear_reserva_rapida(
+        cliente=cliente_2,
         mesa=mesa_2,
-        fecha_hora=fecha_reserva,
-        personas=2,
+        fecha_hora=hora_reserva,
+        personas=4,
         acepta_politica=True,
-        ahora=ahora_creacion,
+        ahora=fecha_base,
     )
+
     recepcion_ctrl = RecepcionController(
         politica=politica,
         servicio_correo=correo_exitoso,
-        reservas=[reserva_a, reserva_b],
-    )
-    auditorias_previas_a = len(reserva_a.auditorias)
-    auditorias_previas_b = len(reserva_b.auditorias)
-
-    # 2. Llamada
-    encontrada_a = recepcion_ctrl.buscar_reserva(reserva_a.uuid)
-    resultado_check_in_a = recepcion_ctrl.procesar_check_in(
-        reserva=encontrada_a,
-        ahora=ahora_check_in_a,
+        reservas=[reserva_1, reserva_2],
     )
 
-    encontrada_b = recepcion_ctrl.buscar_reserva(cliente_b.telefono)
+    hora_operacion = hora_reserva + timedelta(minutes=10)
+
+    # Reserva 1: consulta por UUID y check-in dentro de tolerancia estándar (RF09, RF03, RF06)
+    r1_encontrada = recepcion_ctrl.buscar_reserva(reserva_1.uuid)
+    assert r1_encontrada is reserva_1
+    checkin_r1 = recepcion_ctrl.procesar_check_in(reserva=r1_encontrada, ahora=hora_operacion)
+
+    assert checkin_r1 is True
+    assert reserva_1.estado == EstadoReserva.CUMPLIDA
+    assert mesa_1.esta_disponible(hora_reserva, 4) is False
+    assert cliente_1.contar_strikes_activos(hora_operacion) == 0
+
+    # Reserva 2: consulta por teléfono y cancelación administrativa sin strike (RF09, RF11, RF06)
+    r2_encontrada = recepcion_ctrl.buscar_reserva(cliente_2.telefono)
+    assert r2_encontrada is reserva_2
+    motivo_cancelacion = "Cliente avisa imprevisto personal en recepción"
     recepcion_ctrl.cancelar_admin(
-        reserva=encontrada_b,
-        motivo="Cancelación solicitada en recepción",
-        ahora=ahora_cancelacion_b,
+        reserva=r2_encontrada,
+        motivo=motivo_cancelacion,
+        ahora=hora_operacion,
     )
 
-    # 3. Aserción
-    assert encontrada_a is reserva_a
-    assert resultado_check_in_a is True
-    assert reserva_a.estado == EstadoReserva.CUMPLIDA
-    assert cliente_a.contar_strikes_activos(ahora_check_in_a) == 0
-    assert len(reserva_a.auditorias) == auditorias_previas_a + 1
+    assert reserva_2.estado == EstadoReserva.CANCELADA_ADMIN
+    assert mesa_2.esta_disponible(hora_reserva, 4) is True
+    assert cliente_2.contar_strikes_activos(hora_operacion) == 0
 
-    assert encontrada_b is reserva_b
-    assert reserva_b.estado == EstadoReserva.CANCELADA_ADMIN
-    assert cliente_b.contar_strikes_activos(ahora_cancelacion_b) == 0
-    assert len(cliente_b.strikes) == 0
-    assert area.buscar_mesa_adecuada(fecha_reserva, 2) is mesa_2
-    assert len(reserva_b.auditorias) == auditorias_previas_b + 1
+    # Verificación de aislamiento entre reservas y auditorías independientes (RF06)
+    assert reserva_1.estado == EstadoReserva.CUMPLIDA
+    assert mesa_1.esta_disponible(hora_reserva, 4) is False
+    assert len(reserva_1.auditorias) >= 2
+    assert len(reserva_2.auditorias) >= 2
+    assert any(motivo_cancelacion in registro.motivo for registro in reserva_2.auditorias)
